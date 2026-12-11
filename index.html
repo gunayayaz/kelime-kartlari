@@ -38,6 +38,7 @@ textarea{min-height:200px}label{display:block;margin:1rem 0 .3rem;font-weight:60
  <div class="hint" id="micMsg" role="alert" hidden style="max-width:560px;text-align:center;padding:0 1rem"></div>
  <div class="row"><button class="btn" id="know">Bildim</button><button class="btn" id="dont">Bilemedim</button><button class="btn" id="next">Sonraki</button></div>
  <div class="row"><button class="btn" id="chal">Yeni challenge</button></div>
+<div class="hint" id="ver">sürüm: kayıt-v4 · <span id="mode2"></span></div>
 </main>
 <main id="add" hidden><div class="panel">
  <label for="bulk">Her satıra bir kelime veya ifade yapıştır</label>
@@ -77,14 +78,69 @@ $("know").onclick=()=>grade(true);$("dont").onclick=()=>grade(false);
 $("next").onclick=()=>{if(cur&&!done){q.push(q.shift());show()}};
 $("chal").onclick=()=>{if(!S.words.length)return;q=[...S.words].sort(()=>Math.random()-.5).slice(0,10);ch={ok:0,n:0};show()};
 $("typed").onkeydown=e=>{if(e.key==="Enter"&&cur&&!done){check(e.target.value);e.target.value=""}};
-let rec=null,on=false;
+let rec=null,on=false,lt=null,errN=0;
+let stream=null,ac=null,an=null,mr=null,chunks=[],spoke=false,lastVoice=0,t0=0,pollT=null;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const langFor=()=>cur&&/[çğıöşüÇĞİÖŞÜ]/.test(cur.t)?"en-US":"tr-TR";
 const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-function micOff(){on=false;$("mic").classList.remove("on")}
+const CAN_REC=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+const USEREC=CAN_REC&&(IOS||!SR);
+const langFor=()=>cur&&/[çğıöşüÇĞİÖŞÜ]/.test(cur.t)?"en-US":"tr-TR";
 function note(t){$("micMsg").textContent=t;$("micMsg").hidden=!t}
-const DENIED="Mikrofon izni kapalı. Adres çubuğundaki kilit simgesine bas, Mikrofon’u İzin ver yap ve sayfayı yenile. iPhone’da Ayarlar > Gizlilik > Mikrofon ve Ayarlar > Genel > Klavye > Dikte açık olmalı. Bu arada aşağıdaki kutuya yazarak da cevap verebilirsin.";
-function startRec(){rec=new SR();rec.continuous=!IOS;rec.interimResults=true;rec.lang=langFor();
+const DENIED="Mikrofon izni kapalı. Adres çubuğundaki kilit simgesine bas, Mikrofon’u İzin ver yap ve sayfayı yenile. iPhone’da Ayarlar > Safari > Mikrofon ayarına da bak. Bu arada aşağıdaki kutuya yazarak da cevap verebilirsin.";
+function later(ms){clearTimeout(lt);lt=setTimeout(listen,ms)}
+function stopRec(){clearInterval(pollT);if(mr&&mr.state!=="inactive"){try{mr.stop()}catch(e){}}}
+function micOff(){on=false;$("mic").classList.remove("on");clearTimeout(lt);stopRec();
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ if(ac){try{ac.close()}catch(e){}ac=null}an=null}
+
+/* --- Yol A: ses kaydı + /api/transcribe (iPhone ve ses tanıması olmayan tarayıcılar) --- */
+function b64(blob){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(blob)})}
+async function recInit(){
+ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+ an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(stream).connect(an);}
+function listen(){
+ if(!on||!stream||mr)return;
+ if(!cur||done||wait){later(400);return}
+ const w=cur,lang=langFor().slice(0,2);
+ chunks=[];spoke=false;lastVoice=0;t0=Date.now();
+ const mime=["audio/mp4","audio/webm;codecs=opus","audio/webm"].find(m=>MediaRecorder.isTypeSupported(m))||"";
+ let m;
+ try{m=new MediaRecorder(stream,mime?{mimeType:mime}:undefined)}catch(e){micOff();note("Kayıt başlatılamadı. Yazarak cevap verebilirsin.");$("typeRow").hidden=false;return}
+ mr=m;
+ m.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+ m.onstop=()=>{clearInterval(pollT);const had=spoke,blob=new Blob(chunks,{type:m.mimeType||mime||"audio/mp4"});mr=null;
+  if(!on)return;if(had)send(blob,w,lang);else later(0)};
+ m.start();
+ $("heard").textContent="Dinleniyor… "+(lang==="tr"?"Türkçesini söyle":"İngilizcesini söyle");
+ const buf=new Uint8Array(an.fftSize);
+ pollT=setInterval(()=>{an.getByteTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++){const x=(buf[i]-128)/128;s+=x*x}
+  const rms=Math.sqrt(s/buf.length),now=Date.now();
+  if(rms>0.03){if(!spoke)$("heard").textContent="Duyuyorum…";spoke=true;lastVoice=now}
+  if(spoke&&now-lastVoice>1100)stopRec();
+  else if(!spoke&&now-t0>12000)stopRec();
+  else if(spoke&&now-t0>15000)stopRec();
+ },60);}
+async function send(blob,w,lang){
+ if(blob.size<1500){later(0);return}
+ $("heard").textContent="Çevriliyor…";
+ let text="";
+ try{
+  const res=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({audio:await b64(blob),mime:blob.type||"audio/mp4",lang})});
+  if(!res.ok)throw 0;
+  text=(((await res.json()).text)||"").trim();errN=0;
+ }catch(e){
+  errN++;
+  if(errN>=3){micOff();note("Ses servisine ulaşılamadı. Yazarak cevap verebilirsin.");$("typeRow").hidden=false;return}
+  later(500);return}
+ if(!on)return;
+ if(cur!==w||done){later(300);return}
+ if(!text){$("heard").textContent="Anlaşılmadı, tekrar söyle";later(300);return}
+ await check(text);
+ later(300);}
+
+/* --- Yol B: tarayıcının kendi ses tanıması (Android Chrome, bilgisayar) --- */
+function startRec(){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=langFor();
  rec.onstart=()=>{if(cur&&!done&&!wait)$("heard").textContent="Dinleniyor… "+(rec.lang==="tr-TR"?"Türkçesini söyle":"İngilizcesini söyle")};
  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();
   if(r.isFinal){if(t)check(t)}else if(cur&&!done&&!wait)$("heard").textContent=t}};
@@ -93,12 +149,19 @@ function startRec(){rec=new SR();rec.continuous=!IOS;rec.interimResults=true;rec
   else if(e.error!=="no-speech"&&e.error!=="aborted"){micOff();note("Ses tanıma hatası ("+e.error+"). Tekrar dene ya da yazarak cevap ver.");$("typeRow").hidden=false}};
  rec.onend=()=>{if(on)setTimeout(startRec,200)};
  try{rec.start()}catch(e){}}
-if(!SR){$("mic").hidden=true;$("typeRow").hidden=false;note("Bu tarayıcı sesli cevabı desteklemiyor. Chrome ya da Edge’de aç. Şimdilik yazarak cevap verebilirsin.")}
-$("mic").onclick=async()=>{if(!SR)return;if(on){micOff();rec&&rec.stop();return}
+
+if(!USEREC&&!SR){$("mic").hidden=true;$("typeRow").hidden=false;note("Bu tarayıcı sesli cevabı desteklemiyor. Chrome ya da Edge’de aç. Şimdilik yazarak cevap verebilirsin.")}
+$("mic").onclick=async()=>{
+ if(on){micOff();if(rec)rec.stop();return}
+ if(!USEREC&&!SR)return;
  note("");
- try{const st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(t=>t.stop())}
- catch(e){note(DENIED);$("typeRow").hidden=false;return}
- on=true;$("mic").classList.add("on");startRec()};
+ if(USEREC){ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.resume)ac.resume()}
+ try{
+  if(USEREC)await recInit();
+  else{const st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(t=>t.stop())}
+ }catch(e){micOff();note(e&&e.name==="NotAllowedError"?DENIED:"Mikrofon başlatılamadı ("+((e&&e.name)||"hata")+": "+((e&&e.message)||"")+"). Yazarak cevap verebilirsin.");$("typeRow").hidden=false;return}
+ on=true;$("mic").classList.add("on");
+ if(USEREC){errN=0;later(0)}else startRec()};
 $("save").onclick=()=>{const have=new Set(S.words.map(w=>norm(w.t)));let n=0;
  $("bulk").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).forEach(t=>{if(!have.has(norm(t))){have.add(norm(t));S.words.push({t,lv:0,due:today()});n++}});
  save();$("bulk").value="";$("addMsg").textContent=n+" yeni kelime eklendi.";cnt();build();show();};
@@ -111,4 +174,5 @@ $("reset").onclick=e=>{if(e.target.dataset.sure){S={words:[],pts:0,iv:[2,3,5,7,9
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-pressed",x===b));
  ["study","add","setup"].forEach(v=>$(v).hidden=v!==b.dataset.v);if(b.dataset.v==="study"&&ch&&!cur){build();show()}});
 cnt();build();show();
+$("mode2").textContent=USEREC?"ses kaydı modu":(SR?"tarayıcı ses tanıma":"mikrofon yok");
 </script></body></html>
