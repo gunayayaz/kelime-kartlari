@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sesli Kelime Kartları</title>
+<meta name="claude:search" content="A spoken English vocabulary flashcard app. A card shows an English word or phrase in the middle of the screen; the viewer says its translation aloud (Turkish for English cards, English for Turkish cards) with an always-on microphone, Claude checks the meaning, and the card turns green and adds a point when it is right, or red when it doesn’t. Known words come back on a spaced-repetition schedule, unknown ones daily, with a settings screen and a paste box for adding words.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
+<style>
+:root{--bg:#EEF2F7;--ink:#1F2A44;--soft:#5B6782;--card:#fff;--line:#CBD3E1;--ok:#2E9E5B;--bad:#D64545;--acc:#F2C14E;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121826;--ink:#E8ECF4;--soft:#9AA6BF;--card:#1C2436;--line:#2E3950;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121826;--ink:#E8ECF4;--soft:#9AA6BF;--card:#1C2436;--line:#2E3950;color-scheme:dark}
+*{box-sizing:inherit}html{height:100%}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif;display:flex;flex-direction:column}
+nav{display:flex;gap:.5rem;justify-content:center;padding:1rem;flex-wrap:wrap}
+nav button,.btn{font:inherit;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:.5rem 1rem;border-radius:999px;cursor:pointer}
+nav button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1rem;gap:1.2rem}
+.score{color:var(--soft)}.score b{color:var(--ink);font-size:1.4rem}
+#card{width:min(92vw,560px);min-height:260px;background:var(--card);border:3px solid var(--line);border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2rem;text-align:center;transition:border-color .25s,background .25s}
+#card.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--card))}
+#card.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card))}
+#word{font-size:clamp(2rem,7vw,3.4rem);font-weight:800;line-height:1.1;word-break:break-word}
+#heard{color:var(--soft);min-height:1.5em;margin-top:1rem}
+.row{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:center}
+#mic{width:76px;height:76px;border-radius:50%;border:none;background:var(--ink);color:var(--bg);font-size:1.9rem;cursor:pointer}
+#mic.on{background:var(--bad)}
+.panel{width:min(92vw,560px)}textarea,input{width:100%;font:inherit;background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:14px;padding:.7rem}
+textarea{min-height:200px}label{display:block;margin:1rem 0 .3rem;font-weight:600}.hint{color:var(--soft);font-size:.9rem}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){#card{transition:none}}
+</style></head><body>
+<nav><button data-v="study" aria-pressed="true">Çalış</button><button data-v="add">Kelime ekle</button><button data-v="setup">Ayarlar</button></nav>
+<main id="study">
+ <div class="score">Puan <b id="pts">0</b> · Kalan <b id="left">0</b><span id="mode"></span></div>
+ <div id="card"><div id="word"></div><div id="heard"></div></div>
+ <div class="row"><button id="mic" aria-label="Söyle">🎤</button></div>
+ <div class="row" id="typeRow" hidden><input id="typed" placeholder="Mikrofon yok — çevirisini yazıp Enter’a bas"></div>
+ <div class="row"><button class="btn" id="know">Bildim</button><button class="btn" id="dont">Bilemedim</button><button class="btn" id="next">Sonraki</button></div>
+ <div class="row"><button class="btn" id="chal">Yeni challenge</button></div>
+</main>
+<main id="add" hidden><div class="panel">
+ <label for="bulk">Her satıra bir kelime veya ifade yapıştır</label>
+ <textarea id="bulk" placeholder="apple&#10;break the ice&#10;look forward to"></textarea>
+ <div class="row" style="margin-top:1rem"><button class="btn" id="save">Ekle</button></div><p class="hint" id="addMsg"></p>
+ <p class="hint" id="count"></p></div></main>
+<main id="setup" hidden><div class="panel">
+ <label for="iv">Bilinen kelimeler kaç gün sonra tekrar sorulsun (sırayla)</label>
+ <input id="iv"><p class="hint">Örnek: 2,3,5,7,9 — her doğru cevapta bir sonraki aralığa geçer.</p>
+ <label for="ud">Bilinmeyenler kaç günde bir sorulsun</label>
+ <input id="ud" type="number" min="1"><p class="hint">1 = her gün, 2 = gün aşırı.</p>
+ <div class="row" style="margin-top:1rem"><button class="btn" id="saveSet">Ayarları kaydet</button><button class="btn" id="reset">Tüm verileri sil</button></div><p class="hint" id="setMsg"></p>
+</div></main>
+<script>
+const K="kk-data",$=id=>document.getElementById(id);
+let S={words:[],pts:0,iv:[2,3,5,7,9],ud:1},q=[],cur=null,done=false,armed=false,ch=null;
+try{const r=localStorage.getItem(K);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
+const plus=n=>today()+n*864e5;
+const norm=s=>s.toLowerCase().replace(/[’']/g,"'").replace(/[^a-z0-9' ]/g," ").replace(/\s+/g," ").trim();
+function build(){ch=null;q=S.words.filter(w=>w.due<=today());q.sort(()=>Math.random()-.5)}
+function show(){$("mode").textContent=ch?" · Challenge "+ch.ok+"/"+ch.n:"";$("pts").textContent=S.pts;$("left").textContent=q.length;const c=$("card");c.className="";$("heard").textContent="";done=false;
+ cur=q[0]||null;if(on&&rec&&rec.lang!==langFor())rec.stop();$("word").textContent=cur?cur.t:ch?"Challenge bitti: "+ch.ok+"/"+ch.n+" doğru":(S.words.length?"Bugünlük bitti 🎉":"Önce “Kelime ekle”den kelime ekle");}
+function grade(ok){if(!cur||done)return;done=true;$("card").className=ok?"ok":"bad";
+ if(ch){ch.n++;if(ok)S.pts++,ch.ok++}
+ else if(ok){S.pts++;cur.lv=(cur.lv||0)+1;cur.due=plus(S.iv[Math.min(cur.lv-1,S.iv.length-1)]);}
+ else{cur.lv=0;cur.due=plus(S.ud);}
+ save();q.shift();$("pts").textContent=S.pts;setTimeout(show,2200);}
+let wait=false;
+async function check(txt){if(!cur||done||wait)return;wait=true;const w=cur;$("heard").textContent="Duyulan: “"+txt+"” · kontrol ediliyor…";let ok=false,m="";
+ try{const res=await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:w.t,said:txt})});
+  if(!res.ok)throw 0;const r=await res.json();ok=!!r.correct;m=r.answer||""}
+ catch(e){ok=norm(txt)===norm(w.t)}
+ wait=false;if(cur!==w)return;$("heard").textContent="Duyulan: “"+txt+"”"+(m?" · Doğrusu: "+m:"");grade(ok);}
+$("know").onclick=()=>grade(true);$("dont").onclick=()=>grade(false);
+$("next").onclick=()=>{if(cur&&!done){q.push(q.shift());show()}};
+$("chal").onclick=()=>{if(!S.words.length)return;q=[...S.words].sort(()=>Math.random()-.5).slice(0,10);ch={ok:0,n:0};show()};
+$("typed").onkeydown=e=>{if(e.key==="Enter"&&cur&&!done){check(e.target.value);e.target.value=""}};
+let rec=null,on=false;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const langFor=()=>cur&&/[çğıöşüÇĞİÖŞÜ]/.test(cur.t)?"en-US":"tr-TR";
+function micOff(){on=false;$("mic").classList.remove("on")}
+function startRec(){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=langFor();
+ rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();
+  if(r.isFinal){if(t)check(t)}else if(cur&&!done&&!wait)$("heard").textContent=t}};
+ rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){micOff();$("mic").hidden=true;$("typeRow").hidden=false}};
+ rec.onend=()=>{if(on)setTimeout(startRec,200)};
+ try{rec.start()}catch(e){}}
+if(!SR){$("mic").hidden=true;$("typeRow").hidden=false}
+$("mic").onclick=()=>{if(!SR)return;if(on){micOff();rec&&rec.stop();return}on=true;$("mic").classList.add("on");startRec()};
+$("save").onclick=()=>{const have=new Set(S.words.map(w=>norm(w.t)));let n=0;
+ $("bulk").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).forEach(t=>{if(!have.has(norm(t))){have.add(norm(t));S.words.push({t,lv:0,due:today()});n++}});
+ save();$("bulk").value="";$("addMsg").textContent=n+" yeni kelime eklendi.";cnt();build();show();};
+function cnt(){$("count").textContent="Toplam "+S.words.length+" kelime."}
+$("iv").value=S.iv.join(",");$("ud").value=S.ud;
+$("saveSet").onclick=()=>{const v=$("iv").value.split(/[,\s]+/).map(Number).filter(x=>x>0);
+ if(!v.length){$("setMsg").textContent="En az bir gün sayısı gir.";return}S.iv=v;S.ud=Math.max(1,+$("ud").value||1);save();$("setMsg").textContent="Kaydedildi.";};
+$("reset").onclick=e=>{if(e.target.dataset.sure){S={words:[],pts:0,iv:[2,3,5,7,9],ud:1};save();e.target.textContent="Tüm verileri sil";delete e.target.dataset.sure;$("setMsg").textContent="Silindi.";build();show();cnt()}
+ else{e.target.dataset.sure=1;e.target.textContent="Emin misin? Tekrar bas"}};
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-pressed",x===b));
+ ["study","add","setup"].forEach(v=>$(v).hidden=v!==b.dataset.v);if(b.dataset.v==="study"&&ch&&!cur){build();show()}});
+cnt();build();show();
+</script></body></html>
