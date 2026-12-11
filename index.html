@@ -38,7 +38,7 @@ textarea{min-height:200px}label{display:block;margin:1rem 0 .3rem;font-weight:60
  <div class="hint" id="micMsg" role="alert" hidden style="max-width:560px;text-align:center;padding:0 1rem"></div>
  <div class="row"><button class="btn" id="know">Bildim</button><button class="btn" id="dont">Bilemedim</button><button class="btn" id="next">Sonraki</button></div>
  <div class="row"><button class="btn" id="chal">Yeni challenge</button></div>
-<div class="hint" id="ver">sürüm: kayıt-v4 · <span id="mode2"></span></div>
+<div class="hint" id="ver">sürüm: kayıt-v5 · <span id="mode2"></span></div>
 </main>
 <main id="add" hidden><div class="panel">
  <label for="bulk">Her satıra bir kelime veya ifade yapıştır</label>
@@ -67,13 +67,26 @@ function grade(ok){if(!cur||done)return;done=true;$("card").className=ok?"ok":"b
  if(ch){ch.n++;if(ok)S.pts++,ch.ok++}
  else if(ok){S.pts++;cur.lv=(cur.lv||0)+1;cur.due=plus(S.iv[Math.min(cur.lv-1,S.iv.length-1)]);}
  else{cur.lv=0;cur.due=plus(S.ud);}
- save();q.shift();$("pts").textContent=S.pts;setTimeout(show,2200);}
+ save();q.shift();$("pts").textContent=S.pts;setTimeout(show,1500);}
 let wait=false;
-async function check(txt){if(!cur||done||wait)return;wait=true;const w=cur;$("heard").textContent="Duyulan: “"+txt+"” · kontrol ediliyor…";let ok=false,m="";
- try{const res=await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:w.t,said:txt})});
-  if(!res.ok)throw 0;const r=await res.json();ok=!!r.correct;m=r.answer||""}
- catch(e){ok=norm(txt)===norm(w.t)}
- wait=false;if(cur!==w)return;$("heard").textContent="Duyulan: “"+txt+"”"+(m?" · Doğrusu: "+m:"");grade(ok);}
+const nt=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i").replace(/[^\p{L}\p{N} ]/gu," ").replace(/\s+/g," ").trim();
+let tStart=0;
+function hit(w,txt){const t=nt(txt);return !!t&&Array.isArray(w.ans)&&w.ans.some(a=>nt(a)===t)}
+function learn(w,list){w.ans=Array.isArray(w.ans)?w.ans:[];let ch=false;
+ list.forEach(x=>{x=String(x||"").trim().replace(/[.!?]+$/,"");if(x&&x.length<60&&!w.ans.some(a=>nt(a)===nt(x))){w.ans.push(x);ch=true}});
+ if(w.ans.length>8)w.ans=w.ans.slice(-8);if(ch)save()}
+async function check(txt,pre){if(!cur||done||wait)return;wait=true;const w=cur;let ok=false,m="",api=false;
+ if(pre&&typeof pre.correct==="boolean"){ok=pre.correct;m=pre.answer||"";api=true}
+ else if(hit(w,txt)){ok=true;m=w.ans[0]||""}
+ else{
+  $("heard").textContent="Duyulan: “"+txt+"” · kontrol ediliyor…";
+  try{const res=await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:w.t,said:txt})});
+   if(!res.ok)throw 0;const r=await res.json();ok=!!r.correct;m=r.answer||"";api=true}
+  catch(e){ok=norm(txt)===norm(w.t)}
+ }
+ if(api)learn(w,ok?[m,txt]:[m]);
+ wait=false;if(cur!==w)return;
+ $("heard").textContent="Duyulan: “"+txt+"”"+(m?" · Doğrusu: "+m:"")+(tStart?" · "+((performance.now()-tStart)/1000).toFixed(1)+" sn":"");tStart=0;grade(ok);}
 $("know").onclick=()=>grade(true);$("dont").onclick=()=>grade(false);
 $("next").onclick=()=>{if(cur&&!done){q.push(q.shift());show()}};
 $("chal").onclick=()=>{if(!S.words.length)return;q=[...S.words].sort(()=>Math.random()-.5).slice(0,10);ch={ok:0,n:0};show()};
@@ -116,27 +129,31 @@ function listen(){
  pollT=setInterval(()=>{an.getByteTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++){const x=(buf[i]-128)/128;s+=x*x}
   const rms=Math.sqrt(s/buf.length),now=Date.now();
   if(rms>0.03){if(!spoke)$("heard").textContent="Duyuyorum…";spoke=true;lastVoice=now}
-  if(spoke&&now-lastVoice>1100)stopRec();
+  if(spoke&&now-lastVoice>800)stopRec();
   else if(!spoke&&now-t0>12000)stopRec();
   else if(spoke&&now-t0>15000)stopRec();
  },60);}
 async function send(blob,w,lang){
  if(blob.size<1500){later(0);return}
+ tStart=performance.now();
  $("heard").textContent="Çevriliyor…";
- let text="";
+ let text="",pre=null;
  try{
-  const res=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({audio:await b64(blob),mime:blob.type||"audio/mp4",lang})});
+  const body={audio:await b64(blob),mime:blob.type||"audio/mp4",lang};
+  if(!(Array.isArray(w.ans)&&w.ans.length))body.card=w.t;
+  const res=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   if(!res.ok)throw 0;
-  text=(((await res.json()).text)||"").trim();errN=0;
+  const r=await res.json();
+  text=(r.text||"").trim();errN=0;
+  if(typeof r.correct==="boolean")pre={correct:r.correct,answer:r.answer||""};
  }catch(e){
-  errN++;
+  errN++;tStart=0;
   if(errN>=3){micOff();note("Ses servisine ulaşılamadı. Yazarak cevap verebilirsin.");$("typeRow").hidden=false;return}
   later(500);return}
  if(!on)return;
  if(cur!==w||done){later(300);return}
- if(!text){$("heard").textContent="Anlaşılmadı, tekrar söyle";later(300);return}
- await check(text);
+ if(!text){tStart=0;$("heard").textContent="Anlaşılmadı, tekrar söyle";later(300);return}
+ await check(text,pre);
  later(300);}
 
 /* --- Yol B: tarayıcının kendi ses tanıması (Android Chrome, bilgisayar) --- */
