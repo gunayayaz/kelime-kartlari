@@ -80,10 +80,12 @@ $("typed").onkeydown=e=>{if(e.key==="Enter"&&cur&&!done){check(e.target.value);e
 let rec=null,on=false;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const langFor=()=>cur&&/[çğıöşüÇĞİÖŞÜ]/.test(cur.t)?"en-US":"tr-TR";
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 function micOff(){on=false;$("mic").classList.remove("on")}
 function note(t){$("micMsg").textContent=t;$("micMsg").hidden=!t}
 const DENIED="Mikrofon izni kapalı. Adres çubuğundaki kilit simgesine bas, Mikrofon’u İzin ver yap ve sayfayı yenile. iPhone’da Ayarlar > Gizlilik > Mikrofon ve Ayarlar > Genel > Klavye > Dikte açık olmalı. Bu arada aşağıdaki kutuya yazarak da cevap verebilirsin.";
-function startRec(){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=langFor();
+function startRec(){rec=new SR();rec.continuous=!IOS;rec.interimResults=true;rec.lang=langFor();
+ rec.onstart=()=>{if(cur&&!done&&!wait)$("heard").textContent="Dinleniyor… "+(rec.lang==="tr-TR"?"Türkçesini söyle":"İngilizcesini söyle")};
  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();
   if(r.isFinal){if(t)check(t)}else if(cur&&!done&&!wait)$("heard").textContent=t}};
  rec.onerror=e=>{
