@@ -35,6 +35,7 @@ textarea{min-height:200px}label{display:block;margin:1rem 0 .3rem;font-weight:60
  <div id="card"><div id="word"></div><div id="heard"></div></div>
  <div class="row"><button id="mic" aria-label="Söyle">🎤</button></div>
  <div class="row" id="typeRow" hidden><input id="typed" placeholder="Mikrofon yok — çevirisini yazıp Enter’a bas"></div>
+ <div class="hint" id="micMsg" role="alert" hidden style="max-width:560px;text-align:center;padding:0 1rem"></div>
  <div class="row"><button class="btn" id="know">Bildim</button><button class="btn" id="dont">Bilemedim</button><button class="btn" id="next">Sonraki</button></div>
  <div class="row"><button class="btn" id="chal">Yeni challenge</button></div>
 </main>
@@ -80,14 +81,22 @@ let rec=null,on=false;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const langFor=()=>cur&&/[çğıöşüÇĞİÖŞÜ]/.test(cur.t)?"en-US":"tr-TR";
 function micOff(){on=false;$("mic").classList.remove("on")}
+function note(t){$("micMsg").textContent=t;$("micMsg").hidden=!t}
+const DENIED="Mikrofon izni kapalı. Adres çubuğundaki kilit simgesine bas, Mikrofon’u İzin ver yap ve sayfayı yenile. iPhone’da Ayarlar > Gizlilik > Mikrofon ve Ayarlar > Genel > Klavye > Dikte açık olmalı. Bu arada aşağıdaki kutuya yazarak da cevap verebilirsin.";
 function startRec(){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=langFor();
  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();
   if(r.isFinal){if(t)check(t)}else if(cur&&!done&&!wait)$("heard").textContent=t}};
- rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){micOff();$("mic").hidden=true;$("typeRow").hidden=false}};
+ rec.onerror=e=>{
+  if(e.error==="not-allowed"||e.error==="service-not-allowed"){micOff();note(DENIED);$("typeRow").hidden=false}
+  else if(e.error!=="no-speech"&&e.error!=="aborted"){micOff();note("Ses tanıma hatası ("+e.error+"). Tekrar dene ya da yazarak cevap ver.");$("typeRow").hidden=false}};
  rec.onend=()=>{if(on)setTimeout(startRec,200)};
  try{rec.start()}catch(e){}}
-if(!SR){$("mic").hidden=true;$("typeRow").hidden=false}
-$("mic").onclick=()=>{if(!SR)return;if(on){micOff();rec&&rec.stop();return}on=true;$("mic").classList.add("on");startRec()};
+if(!SR){$("mic").hidden=true;$("typeRow").hidden=false;note("Bu tarayıcı sesli cevabı desteklemiyor. Chrome ya da Edge’de aç. Şimdilik yazarak cevap verebilirsin.")}
+$("mic").onclick=async()=>{if(!SR)return;if(on){micOff();rec&&rec.stop();return}
+ note("");
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(t=>t.stop())}
+ catch(e){note(DENIED);$("typeRow").hidden=false;return}
+ on=true;$("mic").classList.add("on");startRec()};
 $("save").onclick=()=>{const have=new Set(S.words.map(w=>norm(w.t)));let n=0;
  $("bulk").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).forEach(t=>{if(!have.has(norm(t))){have.add(norm(t));S.words.push({t,lv:0,due:today()});n++}});
  save();$("bulk").value="";$("addMsg").textContent=n+" yeni kelime eklendi.";cnt();build();show();};
